@@ -24,6 +24,7 @@ func TestTheShippedConfigurationLeavesSignInAndHTTPSToTheWizard(t *testing.T) {
 		"core.auth.issuer",
 		"core.auth.client_id",
 		"core.auth.redirect_uri",
+		"core.auth.client_secret",
 		"core.auth.local",
 		"core.principal",
 		"core.api.tls.certificate",
