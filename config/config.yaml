@@ -368,17 +368,17 @@ core:
   #   # The issuer identifier, this server's registration at it, and the address
   #   # it sends the browser back to. All three empty is the default. The last
   #   # two are required once the first is set.
-  #   issuer: "http://127.0.0.1:58092"
-  #   client_id: "prusa-connect"
-  #   redirect_uri: "http://127.0.0.1:8080/api/v1/auth/callback"
+  #   # issuer: "http://127.0.0.1:58092"
+  #   # client_id: "prusa-connect"
+  #   # redirect_uri: "http://127.0.0.1:8080/api/v1/auth/callback"
   #   #
   #   # This server's own account store. Default false.
-  #   local: false
+  #   # local: false
   #   # An account file an earlier build wrote. The accounts are rows in the
   #   # database, and this file is imported once when the database holds no
   #   # account. Default config.d/accounts.json beside this file. Naming it
   #   # while `local` is false is refused.
-  #   accounts: config/config.d/accounts.json
+  #   # accounts: config/config.d/accounts.json
   #   #
   #   # The code the first run asks for: 12 to 64 printable ASCII characters,
   #   # at least 6 of them different. Empty is the default: the server then
