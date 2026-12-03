@@ -80,6 +80,17 @@ var (
 			paramNameLimit,
 		))
 
+	// uploadTooLarge is the storage upload's own refusal, apart from
+	// bodyTooLarge, because only this bound follows core.api.max_upload_size.
+	uploadTooLarge = fault.Register(
+		fault.DomainValidation(), "UPLOAD_TOO_LARGE", http.StatusRequestEntityTooLarge, fault.Document(
+			"The file is larger than this server accepts",
+			"Send a file of at most {limit_bytes}. An administrator sets the largest file with core.api.max_upload_size.",
+			fault.RetryNever,
+			fault.ShowDetail,
+			paramNameLimit,
+		))
+
 	routeNotFound = fault.Register(
 		fault.DomainValidation(), "ROUTE_NOT_FOUND", http.StatusNotFound, fault.Document(
 			"No operation is published at that path",
@@ -87,6 +98,25 @@ var (
 			fault.RetryNever,
 			fault.ShowDetail,
 			paramNameMethod, paramNamePath,
+		))
+
+	crossOriginRefused = fault.Register(
+		fault.DomainAuth(), "CROSS_ORIGIN_REFUSED", http.StatusForbidden, fault.Document(
+			"A page on another origin sent a write",
+			"Send it from a page this server serves, or add the page's origin under Settings, allowed origins. A client that is not a browser sends no Origin header and is not refused.",
+			fault.RetryNever,
+			fault.ShowDetail,
+			paramNameMethod,
+			paramNamePath,
+		))
+
+	hostRefused = fault.Register(
+		fault.DomainAuth(), "HOST_REFUSED", http.StatusForbidden, fault.Document(
+			"This server serves no request with no credential to a name it does not know",
+			"Open the server by its IP address, then add this name under Settings, Server, Network, such as http://printers.example:8080. It can also go under core.api.allowed_origins in the configuration file. Until then the server refuses every client sent to this name, a browser or not, because a web page could have pointed the name at it.",
+			fault.RetryNever,
+			fault.ShowDetail,
+			paramNameName,
 		))
 
 	methodNotAllowed = fault.Register(
@@ -484,6 +514,12 @@ func BodyTooLarge(limit int64) *fault.Fault {
 	return bodyTooLarge.New("request body over the limit").With(fault.IntParam(paramNameLimit, limit))
 }
 
+// UploadTooLarge reports a file uploaded to a storage over
+// core.api.max_upload_size, naming the bound.
+func UploadTooLarge(limit int64) *fault.Fault {
+	return uploadTooLarge.New("file over the upload limit").With(fault.IntParam(paramNameLimit, limit))
+}
+
 // RequestTimedOut reports a request that outlived the budget this server gives
 // one, naming the budget it outlived.
 //
@@ -517,6 +553,23 @@ func RouteNotFound(method, path string) *fault.Fault {
 	return routeNotFound.New("no operation at this path").With(
 		fault.StringParam(paramNameMethod, method),
 		fault.StringParam(paramNamePath, path),
+	)
+}
+
+// CrossOriginRefused reports a write a browser sent from a page on another
+// origin that is not on the allow-list.
+func CrossOriginRefused(method, path string) *fault.Fault {
+	return crossOriginRefused.New("a page on another origin sent this write").With(
+		fault.StringParam(paramNameMethod, method),
+		fault.StringParam(paramNamePath, path),
+	)
+}
+
+// HostRefused reports a request served with no credential whose Host header
+// names something an attacker's DNS could answer for.
+func HostRefused(host string) *fault.Fault {
+	return hostRefused.New("this name is not one this server answers with no credential").With(
+		fault.StringParam(paramNameName, host),
 	)
 }
 
@@ -734,8 +787,17 @@ func CodeRequestInvalid() fault.Code { return requestInvalid.Code() }
 // CodeBodyTooLarge names a body over the endpoint's bound.
 func CodeBodyTooLarge() fault.Code { return bodyTooLarge.Code() }
 
+// CodeUploadTooLarge names a file over the storage upload bound.
+func CodeUploadTooLarge() fault.Code { return uploadTooLarge.Code() }
+
 // CodeRouteNotFound names a path with no published operation.
 func CodeRouteNotFound() fault.Code { return routeNotFound.Code() }
+
+// CodeCrossOriginRefused names a write a page on another origin sent.
+func CodeCrossOriginRefused() fault.Code { return crossOriginRefused.Code() }
+
+// CodeHostRefused names a request with no credential sent to an unknown name.
+func CodeHostRefused() fault.Code { return hostRefused.Code() }
 
 // CodeMethodNotAllowed names a path that publishes no operation for the method.
 func CodeMethodNotAllowed() fault.Code { return methodNotAllowed.Code() }

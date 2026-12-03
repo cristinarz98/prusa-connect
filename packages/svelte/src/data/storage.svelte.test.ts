@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-  BODY_TOO_LARGE,
   type ServerStorage,
   type StorageClient,
   type StorageEntry,
   UPLOAD_LIMIT_BYTES,
+  UPLOAD_TOO_LARGE,
 } from './services/storage';
-import { createStorage } from './storage.svelte';
+import { createStorage, Storage } from './storage.svelte';
 import { StubApiError } from './stubs';
 
 const storageOf = (name: string, write = true): ServerStorage => ({
@@ -50,6 +50,7 @@ interface Calls {
   listed: string[];
   uploaded: string[];
   deleted: string[];
+  deletedBatches: string[][];
   moved: string[];
   stated: string[];
 }
@@ -71,6 +72,7 @@ const stubClient = (
     listed: [],
     uploaded: [],
     deleted: [],
+    deletedBatches: [],
     moved: [],
     stated: [],
   };
@@ -147,6 +149,14 @@ const stubClient = (
       held[at] = (held[at] ?? []).filter(
         (row) => row.path !== request.query.path,
       );
+
+      return Promise.resolve();
+    },
+    deleteStorageEntries: (request) => {
+      const at = `${request.path.storage}:`;
+      const paths = request.body.paths;
+      calls.deletedBatches.push([...paths]);
+      held[at] = (held[at] ?? []).filter((row) => !paths.includes(row.path));
 
       return Promise.resolve();
     },
@@ -389,7 +399,7 @@ describe('Storage', () => {
     const { client, calls } = stubClient([storageOf('local')], {
       'local:': [],
     });
-    const store = createStorage(client);
+    const store = createStorage(client, () => UPLOAD_LIMIT_BYTES);
 
     const saved = await store.upload(
       'local',
@@ -400,18 +410,49 @@ describe('Storage', () => {
     expect(saved).toBeUndefined();
     expect(calls.uploaded).toEqual([]);
     expect(store.uploads[0]?.state).toBe('failed');
-    expect(store.uploads[0]?.fault?.code).toBe(BODY_TOO_LARGE);
+    expect(store.uploads[0]?.fault?.code).toBe(UPLOAD_TOO_LARGE);
     expect(store.uploads[0]?.fault?.params.limit_bytes).toBe(
       UPLOAD_LIMIT_BYTES,
     );
-    expect(store.error?.code).toBe(BODY_TOO_LARGE);
+    expect(store.error?.code).toBe(UPLOAD_TOO_LARGE);
+  });
+
+  // Before the server's settings are read the limit is not known, and a
+  // server raised past the default would take the file, so it is sent and
+  // the server decides.
+  it('sends a file of any size while the limit is not known', async () => {
+    const { client, calls } = stubClient([storageOf('local')], {
+      'local:': [],
+    });
+    const store = new Storage(client, () => undefined);
+
+    await store.upload('local', 'big.bgcode', sized(UPLOAD_LIMIT_BYTES + 1));
+
+    expect(calls.uploaded).toEqual(['big.bgcode']);
+  });
+
+  // The server's own limit wins over the default, so a server that raised
+  // core.api.max_upload_size takes a file the default would refuse.
+  it('holds a file to the limit the server names', async () => {
+    const { client, calls } = stubClient([storageOf('local')], {
+      'local:': [],
+    });
+    const raised = UPLOAD_LIMIT_BYTES * 2;
+    const store = new Storage(client, () => raised);
+
+    await store.upload('local', 'big.bgcode', sized(UPLOAD_LIMIT_BYTES + 1));
+    expect(calls.uploaded).toHaveLength(1);
+
+    await store.upload('local', 'huge.bgcode', sized(raised + 1));
+    expect(store.uploads.at(-1)?.fault?.params.limit_bytes).toBe(raised);
+    expect(calls.uploaded).toHaveLength(1);
   });
 
   it('sends a file of exactly the upload limit', async () => {
     const { client, calls } = stubClient([storageOf('local')], {
       'local:': [],
     });
-    const store = createStorage(client);
+    const store = new Storage(client, () => UPLOAD_LIMIT_BYTES);
 
     await store.upload('local', 'wide.bgcode', sized(UPLOAD_LIMIT_BYTES));
 
@@ -482,7 +523,7 @@ describe('Storage', () => {
     const { client, calls } = stubClient([storageOf('local')], {
       'local:': [],
     });
-    const store = createStorage(client);
+    const store = new Storage(client, () => UPLOAD_LIMIT_BYTES);
 
     const answer = await store.uploadTemporary(
       'local',
@@ -490,7 +531,7 @@ describe('Storage', () => {
       sized(UPLOAD_LIMIT_BYTES + 1),
     );
 
-    expect('fault' in answer && answer.fault.code).toBe(BODY_TOO_LARGE);
+    expect('fault' in answer && answer.fault.code).toBe(UPLOAD_TOO_LARGE);
     expect(calls.uploaded).toEqual([]);
   });
 
@@ -505,6 +546,126 @@ describe('Storage', () => {
 
     expect(calls.deleted).toEqual(['cube.bgcode']);
     expect(store.files).toEqual([]);
+  });
+
+  it('removes the entries in one request and lists the directory once', async () => {
+    const { client, calls } = stubClient([storageOf('local')], {
+      'local:': [
+        fileOf('cube.bgcode', 'cube.bgcode'),
+        fileOf('gear.bgcode', 'gear.bgcode'),
+      ],
+    });
+    const store = createStorage(client);
+    await store.open('local');
+
+    const outcome = await store.removeAll('local', [
+      'cube.bgcode',
+      'gear.bgcode',
+    ]);
+
+    expect(outcome).toEqual({ kind: 'removed' });
+    expect(calls.deletedBatches).toEqual([['cube.bgcode', 'gear.bgcode']]);
+    expect(calls.listed).toEqual(['local:', 'local:']);
+    expect(store.files).toEqual([]);
+    expect(store.error).toBeUndefined();
+  });
+
+  it('sends more than a thousand entries in batches of a thousand', async () => {
+    const paths = Array.from(
+      { length: 2500 },
+      (_, at) => `f${String(at)}.gcode`,
+    );
+    const { client, calls } = stubClient([storageOf('local')], {
+      'local:': paths.map((path) => fileOf(path, path)),
+    });
+    const store = createStorage(client);
+    await store.open('local');
+
+    await store.removeAll('local', paths);
+
+    expect(calls.deletedBatches.map((batch) => batch.length)).toEqual([
+      1000, 1000, 500,
+    ]);
+    expect(calls.deletedBatches.flat()).toEqual(paths);
+    expect(calls.listed).toEqual(['local:', 'local:']);
+    expect(store.files).toEqual([]);
+  });
+
+  // The endpoint answers a partial delete with one code and no names, so the
+  // store lists the folder again and the caller reads what stayed.
+  it('keeps the refusal and lists what stayed', async () => {
+    const { client } = stubClient([storageOf('local')], {
+      'local:': [
+        fileOf('cube.bgcode', 'cube.bgcode'),
+        fileOf('gear.bgcode', 'gear.bgcode'),
+      ],
+    });
+    const partial: StorageClient = {
+      ...client,
+      deleteStorageEntries: (request) =>
+        client
+          .deleteStorageEntries({
+            ...request,
+            body: { paths: ['gear.bgcode'] },
+          })
+          .then(() =>
+            Promise.reject(
+              new StubApiError('core.storage/DELETE_INCOMPLETE', 500),
+            ),
+          ),
+    };
+    const store = createStorage(partial);
+    await store.open('local');
+
+    const outcome = await store.removeAll('local', [
+      'cube.bgcode',
+      'gear.bgcode',
+    ]);
+
+    expect(outcome.kind === 'refused' && outcome.fault.code).toBe(
+      'core.storage/DELETE_INCOMPLETE',
+    );
+    expect(store.error?.code).toBe('core.storage/DELETE_INCOMPLETE');
+    expect(store.filesLoading).toBe(false);
+    expect(store.files.map((row) => row.path)).toEqual(['cube.bgcode']);
+  });
+
+  // A refused batch followed by ones that went through is still a refusal,
+  // and the batches after it are sent all the same.
+  it('sends every batch and keeps the refusal a later batch would hide', async () => {
+    const paths = Array.from(
+      { length: 2500 },
+      (_, at) => `f${String(at)}.gcode`,
+    );
+    const { client } = stubClient([storageOf('local')], {
+      'local:': paths.map((path) => fileOf(path, path)),
+    });
+    const codes = [
+      'core.storage/DELETE_INCOMPLETE',
+      undefined,
+      'core.storage/INVALID_PATH',
+    ];
+    const sent: number[] = [];
+    const refusing: StorageClient = {
+      ...client,
+      deleteStorageEntries: (request) => {
+        const code = codes[sent.length];
+        sent.push(request.body.paths.length);
+
+        return code === undefined
+          ? client.deleteStorageEntries(request)
+          : Promise.reject(new StubApiError(code, 500));
+      },
+    };
+    const store = createStorage(refusing);
+
+    const outcome = await store.removeAll('local', paths);
+
+    expect(sent).toEqual([1000, 1000, 500]);
+    expect(outcome.kind === 'refused' && outcome.fault.code).toBe(
+      'core.storage/DELETE_INCOMPLETE',
+    );
+    expect(store.error?.code).toBe('core.storage/DELETE_INCOMPLETE');
   });
 
   it('moves each entry and lists the directory once at the end', async () => {
@@ -925,6 +1086,41 @@ describe('Storage reset during a move', () => {
     await move;
 
     expect(calls.moved).toEqual(['cube.bgcode->models/cube.bgcode']);
+    expect(calls.listed).toEqual([]);
+  });
+});
+
+describe('Storage reset during a delete', () => {
+  it('sends none of the batches left after a reset', async () => {
+    const paths = Array.from(
+      { length: 2500 },
+      (_, at) => `f${String(at)}.gcode`,
+    );
+    const { client, calls } = stubClient([storageOf('local')], {
+      'local:': paths.map((path) => fileOf(path, path)),
+    });
+    let answer: (() => void) | undefined;
+    // Only the first batch waits, so a batch sent after the reset is counted
+    // and does not hang the test.
+    const deleting: StorageClient = {
+      ...client,
+      deleteStorageEntries: (...args) =>
+        answer === undefined
+          ? new Promise((resolve, reject) => {
+              answer = () => {
+                client.deleteStorageEntries(...args).then(resolve, reject);
+              };
+            })
+          : client.deleteStorageEntries(...args),
+    };
+    const store = createStorage(deleting);
+    const removing = store.removeAll('local', paths);
+
+    store.reset();
+    answer?.();
+
+    expect(await removing).toEqual({ kind: 'stopped' });
+    expect(calls.deletedBatches.map((batch) => batch.length)).toEqual([1000]);
     expect(calls.listed).toEqual([]);
   });
 });

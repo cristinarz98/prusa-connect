@@ -48,6 +48,17 @@ const (
 	// any of them moves over a slow link, and a stream cut at it costs its
 	// reader one reconnection.
 	DefaultStreamTimeout = 6 * time.Hour
+	// DefaultMaxUploadSize is the largest file the storage upload routes take.
+	// A reverse proxy in front of the server has a body limit of its own, so
+	// a deployment that raises this raises the proxy's too.
+	DefaultMaxUploadSize = 200 << 20
+	// MinMaxUploadSize is the smallest core.api.max_upload_size the core
+	// takes. A smaller value is almost always a size written in MiB where the
+	// key asks for bytes.
+	MinMaxUploadSize int64 = 1 << 20
+	// MaxMaxUploadSize is the largest core.api.max_upload_size the core takes.
+	// A transfer to a printer carries a file's length in 32 bits.
+	MaxMaxUploadSize int64 = 4<<30 - 1
 	// DefaultLogLevel is the slog level the process starts at.
 	DefaultLogLevel = "info"
 	// DefaultLogFormat is the handler the process starts with.
@@ -224,6 +235,10 @@ type Core struct {
 	// the modules this file declares are held off too. The start sets it from
 	// -safe or the one-shot marker, and no file can.
 	SafeMode bool `yaml:"-"`
+	// Ignored are the retired keys the files still set that Load dropped
+	// instead of refusing, for the server to log with their files and lines.
+	// No file can set it.
+	Ignored []IgnoredKey `yaml:"-"`
 	// Marketplace is where the module catalogue is read from.
 	Marketplace Marketplace `yaml:"marketplace"`
 	// Principal is the subject every request is served as while no
@@ -327,8 +342,9 @@ type Upgrade struct {
 	PostgresBackup  string        `yaml:"postgres_backup"`
 	RehearsalDSN    string        `yaml:"rehearsal_dsn"`
 	TrialTimeout    time.Duration `yaml:"trial_timeout"`
-	// ReleaseRepository is the legacy GitHub source. Naming one opts out of
-	// Server's generic machine update API.
+	// ReleaseRepository is a GitHub repository read for releases even while
+	// paired. Empty: a server paired with the Beta Portal reads Server, and any
+	// other server reads the public GitHub releases.
 	ReleaseRepository string `yaml:"release_repository"`
 }
 
@@ -370,6 +386,10 @@ type Listener struct {
 	//
 	// It must be at least RequestTimeout.
 	StreamTimeout time.Duration `yaml:"stream_timeout"`
+	// MaxUploadSize is the largest file, in bytes, the storage upload routes
+	// take. It is a key because what a print farm sends depends on its
+	// printers and models.
+	MaxUploadSize int64 `yaml:"max_upload_size"`
 }
 
 // Auth is the OpenID Connect issuer a human login runs against. The flow is an
@@ -670,6 +690,7 @@ func Default() Core {
 			Addr:           DefaultAPIAddr,
 			RequestTimeout: DefaultRequestTimeout,
 			StreamTimeout:  DefaultStreamTimeout,
+			MaxUploadSize:  DefaultMaxUploadSize,
 		},
 		Log: Log{Level: DefaultLogLevel, Format: DefaultLogFormat},
 		Frontend: Frontend{
@@ -975,6 +996,11 @@ func (l Listener) validate() error {
 
 	if err := l.validateBudgets(); err != nil {
 		return err
+	}
+
+	if l.MaxUploadSize < MinMaxUploadSize || l.MaxUploadSize > MaxMaxUploadSize {
+		return fmt.Errorf("%w: core.api.max_upload_size is %d, expected a byte count from %d to %d, "+
+			"such as 524288000 for 500 MiB", ErrInvalid, l.MaxUploadSize, MinMaxUploadSize, MaxMaxUploadSize)
 	}
 
 	return validOrigins("core.api.allowed_origins", l.AllowedOrigins)

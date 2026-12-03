@@ -295,7 +295,7 @@ export interface paths {
         put?: never;
         /**
          * Mint an api credential
-         * @description Mints a bearer token and returns it once; this server keeps only a hash of it. It is accepted wherever a session is on the HTTP surface and resolves to the same principal, with the same grants. A mint takes a sign-in, which is a session or a Prusa Account token that a pairing names a person with. An api credential cannot mint another one, and neither can a token paired to a service account. The expiry is at most 365 days away. Your own takes no grant beyond being signed in. One for another person or for a service account takes configure_resource on the auth resource kind, which is what administering this server's identity means in the graph. The scopes limit what the credential may use of the principal's grants: read observes, operate also acts on printers and writes files, administer allows every grant the principal holds. A credential never reaches more than its principal does. Empty scopes take read.
+         * @description Mints a bearer token and returns it once; this server keeps only a hash of it. It is accepted wherever a session is on the HTTP surface and resolves to the same principal, with the same grants. A mint takes a sign-in, which is a session or a Prusa Account token that a pairing names a person with. An api credential cannot mint another one, and neither can a token paired to a service account. The expiry is at most 365 days away, and one up to five minutes past that is taken as 365 days. Your own takes no grant beyond being signed in. One for another person or for a service account takes configure_resource on the auth resource kind, which is what administering this server's identity means in the graph. The scopes limit what the credential may use of the principal's grants: read observes, operate also acts on printers and writes files, administer allows every grant the principal holds. A credential never reaches more than its principal does. Empty scopes take read.
          */
         post: operations["create-credential"];
         delete?: never;
@@ -1847,7 +1847,7 @@ export interface paths {
          *
          *     An update is kept only when the new release starts. The release it replaces is kept aside until then, and the answer waits up to a minute, because a module may migrate a database of its own before it reports ready. A new release that fails to start, such as one whose migration failed or one older than its database allows, is taken back: the old files, declaration and grants return, the old release runs again, and the answer is MODULE_UPDATE_ROLLED_BACK with the cause in reason. A migration that fails is undone whole, so the database is as it was. `schema_version` and `migrations` say what a start that succeeded did to the module's own database.
          *
-         *     It takes configure_resource on the resource kind the manifest declares, which is the permission to administer that part of this server's configuration.
+         *     It takes the admin role on this server's organization, because a module is code this server runs as itself, and configure_resource on the resource kind the manifest declares.
          */
         post: operations["install-module"];
         delete?: never;
@@ -1997,7 +1997,7 @@ export interface paths {
          * The modules an install would add
          * @description Resolves one release against the modules installed here and the index, and answers the modules it requires that this server does not have, with the release chosen for each and every request each one makes. For each missing module the resolver takes the newest release in the range of every module that names it, the new one and every installed one, and the release the lock names when it is in range. Nothing is written. Send the answer back as `dependencies` on install-module, which adds exactly these with the same approve.
          *
-         *     A release no set of modules fits answers MODULE_DEPENDENCY_CONFLICT, which names who needs what. A module no index offers answers MODULE_DEPENDENCY_NOT_OFFERED. An installed module outside a range answers MODULE_DEPENDENCY_CONFLICT and names it, because an install never updates another module. It takes configure_resource, as install-module does.
+         *     A release no set of modules fits answers MODULE_DEPENDENCY_CONFLICT, which names who needs what. A module no index offers answers MODULE_DEPENDENCY_NOT_OFFERED. An installed module outside a range answers MODULE_DEPENDENCY_CONFLICT and names it, because an install never updates another module. It takes the admin role on this server's organization and configure_resource on a resource kind, as install-module does.
          */
         post: operations["plan-module-install"];
         delete?: never;
@@ -2381,7 +2381,7 @@ export interface paths {
         get: operations["get-resource"];
         /**
          * Declare a resource instance
-         * @description Writes the declaration into the machine-owned overlay and reconciles. The spec is validated first: a rejected one leaves the files untouched. An If-Match tag list or If-None-Match: * is required, because a person editing the configuration by hand is the other writer and neither of those can be sent without having read this instance or asked that it not exist. A write that creates answers 201 with a Location; one that replaces answers 200. type is fixed at creation, and an instance whose source is the operator's file is refused. A read never carries a credential, so `xxxxx` under a key the type declared as one means keep the value that is stored. Write the credential itself to change it. The marker sent for a credential this instance has none stored for is refused, because there would be nothing to keep and the instance would hold the marker as its password. The answer is redacted the way a read is. While the operator's core.modules_enabled is false, a write that switches a module this server installed from off to on answers 409 core.resource/MODULES_DISABLED. A write that leaves it as it is, or switches it off, is accepted. In safe mode the same write answers 409 core.resource/SAFE_MODE, for a module declared in the configuration file as well.
+         * @description Writes the declaration into the machine-owned overlay and reconciles. The spec is validated first: a rejected one leaves the files untouched. An If-Match tag list or If-None-Match: * is required, because a person editing the configuration by hand is the other writer and neither of those can be sent without having read this instance or asked that it not exist. A write that creates answers 201 with a Location; one that replaces answers 200. type is fixed at creation, and an instance whose source is the operator's file is refused. A read never carries a credential, so `xxxxx` under a key the type declared as one means keep the value that is stored. Write the credential itself to change it. The marker sent for a credential this instance has none stored for is refused, because there would be nothing to keep and the instance would hold the marker as its password. The answer is redacted the way a read is. While the operator's core.modules_enabled is false, a write that switches a module this server installed from off to on answers 409 core.resource/MODULES_DISABLED. A write that leaves it as it is, or switches it off, is accepted. In safe mode the same write answers 409 core.resource/SAFE_MODE, for a module declared in the configuration file as well. Switching on a module installed without approval takes the admin role on the organization.
          */
         put: operations["put-resource"];
         post?: never;
@@ -3555,6 +3555,11 @@ export interface components {
             readonly documentation?: string;
             /** @description Whether this server serves the web app at its origin root. False means the root answers 404 and the page a client is reading came from somewhere else. */
             enabled: boolean;
+            /**
+             * Format: int64
+             * @description The largest file, in bytes, this server's storages take in one upload. It is core.api.max_upload_size, so a page can refuse a larger file before sending it.
+             */
+            readonly max_upload_bytes: number;
             /** @description Whether this server installs modules and runs the ones it installed. False where the operator set core.modules_enabled to false, and in safe mode, where safe_mode says so; then the app shows no catalogue, no marketplace and no install. */
             readonly modules: boolean;
             /** @description The origin a printer dials, which the add-printer page writes into the printer's settings file. Absent means the origin the page was opened on. */
@@ -4070,7 +4075,7 @@ export interface components {
             state: "connected" | "connecting" | "disconnected" | "error" | "unknown";
         };
         ConnectorEndpoint: {
-            /** @description What the connector dials. The dialect decides what it means: a host and port, a URL, or a serial device path. */
+            /** @description What the connector dials. The dialect decides what it means: a host and port, a URL, or a serial device path. An address carries no user name or password. */
             address: string;
             /** @description The connector instance that dials this address, by the name it is declared under in core.connectors. */
             connector: string;
@@ -4086,7 +4091,7 @@ export interface components {
             version: string;
         };
         ConnectorEndpointBody: {
-            /** @description What the connector dials. The dialect decides what it means: a host and port, a URL, or a serial device path. */
+            /** @description What the connector dials. The dialect decides what it means: a host and port, a URL, or a serial device path. An address carries no user name or password. */
             address: string;
             /** @description The connector instance that dials this address, by the name it is declared under in core.connectors. */
             connector: string;
@@ -4197,7 +4202,7 @@ export interface components {
         CredentialBody: {
             /**
              * Format: date-time
-             * @description When this server stops accepting it. Empty takes ninety days. The latest allowed is 365 days away.
+             * @description When this server stops accepting it. Empty takes ninety days. At most 365 days away. Up to five minutes past is taken as 365 days.
              */
             expires_at?: string;
             /** @description A label for the listing: which script or machine holds this one. */
@@ -4603,6 +4608,8 @@ export interface components {
             modified?: string;
             /** @description What the printer addresses the entry by. On a FAT storage that is the short name, which is not what a person reads. */
             name: string;
+            /** @description The objects the slicer labelled, in the order of its objects_info, with the outline of each on the bed. A printer cancels an object by its id. Present only on the directory of an answer about one print file that labels any. */
+            objects?: components["schemas"]["PrintObject"][] | null;
             /** @description The storage-prefixed path, such as usb/models/part.bgcode. It is what the files endpoint takes. */
             path: string;
             /** @description The printer the file was sliced for, such as XL2IS. Present only on the directory of an answer about one print file that names it. */
@@ -4949,7 +4956,7 @@ export interface components {
              * @description The value the listing's sort parameter takes to order by this field.
              * @enum {string}
              */
-            field: "urgency" | "name" | "model" | "state" | "last_seen" | "id";
+            field: "urgency" | "name" | "model" | "state" | "last_seen" | "id" | "camera";
         };
         DeviceStateEntry: {
             /** @description Every verb a device in this state accepts, when guarded is true. A verb missing here is one to offer as unavailable in this state. It is a hint: the device's answer to the command decides, and a verb a device's own capability list lacks is one it cannot carry out in any state. */
@@ -7143,6 +7150,8 @@ export interface components {
             firmware?: string;
             /** @description The model the device reported, in its own spelling. */
             model?: string;
+            /** @description The id of the device this machine is already here as. It is absent for a machine this server has not met. Approving such a registration takes away the access that device has now, so check that the code is the one on the machine's screen. */
+            replaces?: string;
             /** @description The serial number the device reported, in its own spelling. */
             serial?: string;
         };
@@ -7284,6 +7293,8 @@ export interface components {
             type: string;
         };
         ResourceContributes: {
+            /** @description The controls of a camera of a type the module offers, drawn over its picture wherever the picture is drawn. */
+            camera_overlay?: components["schemas"]["ResourceSection"][] | null;
             /** @description A section under each camera in a printer's Cameras tab. A module draws nothing for a camera it does not know. */
             camera_section?: components["schemas"]["ResourceSection"][] | null;
             /** @description The live view of a camera of a type the module offers, drawn over its picture while a person plays it. */
@@ -7314,6 +7325,10 @@ export interface components {
             file_tab?: components["schemas"]["ResourceSection"][] | null;
             /** @description What the file holds, drawn in place of the core's part, in the Contents tab of the file's page. */
             file_view?: components["schemas"]["ResourceSection"][] | null;
+            /** @description A column of the module's own in the Jobs listing, after the core's. The title is its heading. */
+            job_column?: components["schemas"]["ResourceSection"][] | null;
+            /** @description A section on a print's page, under the core's details. */
+            job_section?: components["schemas"]["ResourceSection"][] | null;
             /** @description A whole screen with a route of its own, and an entry in the sidebar unless it is hidden. */
             pages?: components["schemas"]["ResourcePage"][] | null;
             /** @description A section of the print dialog, below the printers, for a file on a storage of this server. */
@@ -7368,7 +7383,7 @@ export interface components {
              */
             generation: number;
             /**
-             * @description UI contributions of a module hidden for every viewer, each as slot key and identity joined by one /: pages/<path>, or settings, device_card, device_section, device_info_section, device_tab, device_action, file_action or print_section followed by /<id>. Dashboard cards cannot be hidden. At most 64, each at most 200 characters, no duplicates. This hides a menu entry or a block and grants or removes no access: a hidden page still answers a direct link. An entry the module does not declare is kept and has no effect. Omitted or empty hides nothing.
+             * @description UI contributions of a module hidden for every viewer, each as slot key and identity joined by one /: pages/<path>, or device_card, device_section, device_tab, device_action, file_action or print_section followed by /<id>. Dashboard cards, a module's settings tabs and its Printer tab cards cannot be hidden. At most 64, each at most 200 characters, no duplicates. This hides a menu entry or a block and grants or removes no access: a hidden page still answers a direct link. An entry the module does not declare is kept and has no effect. Omitted or empty hides nothing.
              * @example [
              *       "device_card/fleet-stats"
              *     ]
@@ -7524,7 +7539,7 @@ export interface components {
         ResourceModule: {
             /** @description The browser origins this module adds to the ones the API answers. A page served from one may call the API from a browser while this instance is switched on. Absent when none is granted. */
             allowed_origins?: string[];
-            /** @description What the install granted: the permissions, events and records room the release asked for when an operator approved it. Absent for an install without approval, which leaves the module switched off; switching such a module on starts it with nothing granted. */
+            /** @description What the install granted: the permissions, events and records room the release asked for when an operator approved it. Absent for an install without approval, which leaves the module switched off; switching such a module on starts it with nothing granted, and takes the admin role on the organization. */
             asked?: components["schemas"]["ModuleRequests"];
             /**
              * @description Who answers for this module, from its manifest's codeowner key.
@@ -7687,7 +7702,7 @@ export interface components {
              */
             generation?: number;
             /**
-             * @description UI contributions of a module hidden for every viewer, each as slot key and identity joined by one /: pages/<path>, or settings, device_card, device_section, device_info_section, device_tab, device_action, file_action or print_section followed by /<id>. Dashboard cards cannot be hidden. At most 64, each at most 200 characters, no duplicates. This hides a menu entry or a block and grants or removes no access: a hidden page still answers a direct link. An entry the module does not declare is kept and has no effect. Omitted or empty hides nothing.
+             * @description UI contributions of a module hidden for every viewer, each as slot key and identity joined by one /: pages/<path>, or device_card, device_section, device_tab, device_action, file_action or print_section followed by /<id>. Dashboard cards, a module's settings tabs and its Printer tab cards cannot be hidden. At most 64, each at most 200 characters, no duplicates. This hides a menu entry or a block and grants or removes no access: a hidden page still answers a direct link. An entry the module does not declare is kept and has no effect. Omitted or empty hides nothing.
              * @example [
              *       "device_card/fleet-stats"
              *     ]
@@ -7826,7 +7841,7 @@ export interface components {
             /** @description The components this bundle hands other modules' bundles. */
             exports?: components["schemas"]["ResourceUIExport"][];
             /**
-             * @description The entries of its own interface the running module hides now, each as slot key and identity joined by one /, in the form hidden_contributions takes: pages/<path>, or settings, device_card, device_section, device_info_section, device_tab, device_action, file_action or print_section followed by /<id>. The module states it while it runs, such as when a feature of its own is switched off, and it is empty after each start until the module states it again. A client hides an entry that is here or in hidden_contributions. Like those, a hidden page still answers a direct link. Omitted or empty hides nothing.
+             * @description The entries of its own interface the running module hides now, each as slot key and identity joined by one /: pages/<path>, or settings, device_card, device_section, device_info_section, device_tab, device_action, file_action or print_section followed by /<id>. The module states it while it runs, such as when a feature of its own is switched off, and it is empty after each start until the module states it again. A client hides an entry that is here or in hidden_contributions. Like those, a hidden page still answers a direct link. Omitted or empty hides nothing.
              * @example [
              *       "pages/customers"
              *     ]
@@ -7986,6 +8001,10 @@ export interface components {
             managed_reason?: string;
             /** @description Whether applying an update needs postgres_backup_ack, because a PostgreSQL database is outside the backup the update takes. */
             postgres_backup_ack_required?: boolean;
+            /** @description Whether a pairing with the Beta Portal moves online updates to the portal. False when core.upgrade.release_repository names a repository. */
+            update_portal?: boolean;
+            /** @description The GitHub owner and repository this server takes online updates from while it is not paired with the Beta Portal. Empty while updates are off. */
+            update_repository?: string;
             /** @description The semantic version reported by this core binary. */
             version: string;
         };
@@ -12530,8 +12549,8 @@ export interface operations {
                 retired?: "exclude" | "include" | "only";
                 /** @description Return only the devices carrying an issue of one of these severities, comma separated: error, warning, info. It narrows items and total and never the issues rollup. */
                 severity?: string[] | null;
-                /** @description Order the answer by this field. Omitted is urgency: errors first, then printers waiting for a person, then silent ones, then the rest; ties are broken by device id. The order is applied before the page is cut, so paging through a sorted fleet walks it once. */
-                sort?: "urgency" | "name" | "model" | "state" | "last_seen" | "id";
+                /** @description Order the answer by this field. Omitted is urgency: errors first, then printers waiting for a person, then silent ones, then the rest; ties are broken by device id. camera puts first the printers that have a camera the caller may see, and orders each group by name and then by device id. With desc the printers without a camera come first, and the names stay in ascending order. The order is applied before the page is cut, so paging through a sorted fleet walks it once. */
+                sort?: "urgency" | "name" | "model" | "state" | "last_seen" | "id" | "camera";
                 /** @description Which way to read the sort field. It is asc unless you say otherwise, and it applies to the sort field, or to urgency when sort is omitted. */
                 order?: "asc" | "desc";
             };
@@ -13127,6 +13146,10 @@ export interface operations {
                      *         {
                      *           "default_order": "asc",
                      *           "field": "id"
+                     *         },
+                     *         {
+                     *           "default_order": "asc",
+                     *           "field": "camera"
                      *         }
                      *       ],
                      *       "total": 12
@@ -25176,6 +25199,7 @@ export interface operations {
                      *       "default_language": "en",
                      *       "diagnostics": true,
                      *       "enabled": true,
+                     *       "max_upload_bytes": 209715200,
                      *       "modules": true,
                      *       "printer_admission": "approval",
                      *       "printer_custom_ca": false,

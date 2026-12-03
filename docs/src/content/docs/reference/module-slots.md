@@ -64,6 +64,7 @@ cards:
 | `device-action` | `header-actions` | a `run` function | the device id, as `deviceId` | An item in the action menu at the top of a printer's page. The module runs it with the printer's id. |
 | `camera-section` | `camera-foot` | a component | the camera's name, as `camera` | A section under each camera in a printer's Cameras tab. A module draws nothing for a camera it does not know. |
 | `camera-view` | `camera-picture` | a component | the camera's name, as `camera` | The live view of a camera of a type the module offers, drawn over its picture while a person plays it. |
+| `camera-overlay` | `camera-picture` | a component | the camera's name, as `camera` | The controls of a camera of a type the module offers, drawn over its picture wherever the picture is drawn. |
 | `device-file-action` | `device-file-actions` | a `run` function | the printer file reference `<device id>:<path>`, as `printerFileRef` | An item in the action menu of each file on a printer's Files tab. A folder has none. |
 | `device-upload-action` | `drop-choices` | a `run` function | the printer file reference `<device id>:<path>`, as `printerFileRef` | A choice in the question a file dropped on a printer's page asks. The action runs once the copy is on its way. |
 | `device-header` | `header-foot` | a component | the device id, as `deviceId` | A place under a printer's header and telemetry, above its tabs, with no frame or heading of the host's. |
@@ -117,6 +118,14 @@ camera_section:
 camera_view:
   - id: my-camera-view
     title: My camera view
+```
+
+`camera-overlay`
+
+```yaml
+camera_overlay:
+  - id: my-camera-overlay
+    title: My camera overlay
 ```
 
 `device-file-action`
@@ -231,6 +240,34 @@ file_tab:
 print_section:
   - id: my-print-section
     title: My print section
+```
+
+## The Jobs listing
+
+| slot | area | what the bundle registers | what it is handed | where |
+| --- | --- | --- | --- | --- |
+| `job-column` | `job-columns` | a component | the job id, as `jobId` | A column of the module's own in the Jobs listing, after the core's. The title is its heading. |
+
+`job-column`
+
+```yaml
+job_column:
+  - id: my-job-column
+    title: My job column
+```
+
+## A print's page
+
+| slot | area | what the bundle registers | what it is handed | where |
+| --- | --- | --- | --- | --- |
+| `job-section` | `job-foot` | a component | the job id, as `jobId` | A section on a print's page, under the core's details. |
+
+`job-section`
+
+```yaml
+job_section:
+  - id: my-job-section
+    title: My job section
 ```
 
 ## Adding a slot

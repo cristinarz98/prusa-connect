@@ -104,7 +104,7 @@ anyone you do not trust.
 Writing a key the server does not know stops it at startup, and the message
 names the key and the line of your file it is written on:
 
-```
+```text
 config: invalid configuration: /etc/config.yaml: line 8: core.pricipal: this build does not read that key
 ```
 
@@ -115,6 +115,10 @@ A block inside `resources:` is the one exception. An instance that will not
 load fails by itself: the server starts, the other instances run, and the
 failure is reported for that instance alone. One wrong block must not take a
 print farm down.
+
+A retired key that no longer does anything is not refused either. The server
+logs it and starts, as [keys that are ignored](#keys-that-are-ignored)
+describes.
 
 ## core
 
@@ -159,6 +163,17 @@ read out of `X-Forwarded-For`. Empty is right for a server reached directly.
 Leaving it empty behind a proxy is the other mistake: every client is then
 counted under the proxy's own address, so one person getting a password wrong
 slows down everybody.
+
+`core.api.max_upload_size` is the largest file, in bytes, one upload to a
+storage may be. The default is 200 MiB. The Storage page and the Parts page
+read the number from the server and refuse a larger file before sending it.
+The server refuses one that declares a larger size before reading it. An
+offline upgrade bundle keeps its own bound of 200 MiB, so lowering the key
+never blocks an upgrade. A reverse proxy in front of the server has a body
+limit of its own: nginx's `client_max_body_size`, the ingress-nginx annotation
+`nginx.ingress.kubernetes.io/proxy-body-size`, whose default is 1 MiB, or
+Traefik's `maxRequestBodyBytes`. Raise it together with this key, or the proxy
+refuses the upload first.
 
 `core.frontend.enabled` is read twice. `make build` reads it out of the same
 file to decide whether the web app is compiled at all, and the server reads it
@@ -264,12 +279,13 @@ type takes are listed under
 running build at `GET /api/v1/vocabularies/extensions`.
 
 `hidden_contributions` hides single entries of a module's interface for every
-viewer. A module can add a page, a settings pane, a line on each printer card,
-a section, a tab and an action to a printer. It can also add an item to each
-file's menu and a section to the print dialog. Each entry is written as
-`<slot>/<identity>`. The slot is `pages`, `settings`, `device_card`,
-`device_section`, `device_tab`, `device_action`, `file_action` or
-`print_section`. The identity is the page's `path`, or the `id` of any other
+viewer. A module can add a page, a line on each printer card, a section, a tab
+and an action to a printer. It can also add an item to each file's menu and a
+section to the print dialog. Each entry is written as `<slot>/<identity>`. The
+slot is `pages`, `device_card`, `device_section`, `device_tab`,
+`device_action`, `file_action` or `print_section`. A module's settings tab and
+its card on a printer's Printer tab are where it is set up, so they cannot be
+hidden. An entry of `settings` or `device_info_section` is dropped. The identity is the page's `path`, or the `id` of any other
 entry. This keeps the statistics page and hides its line on every printer card:
 
 ```yaml
@@ -403,10 +419,6 @@ carries the line and the key that does the work now.
 | `observability` | `core.observability.enabled` |
 | `fractal` | `resources.link.<name>.enabled` |
 
-`core.frontend.skin` is retired with no replacement. The web app has one
-appearance and no key chooses it, so the server refuses the key and you delete
-the line.
-
 `make build` refuses the three top-level blocks in this table, and two more of
 its own, `server.api` and `documentation.enabled`, naming
 `core.frontend.enabled` and `make docs` in their place. It does not check the
@@ -416,6 +428,16 @@ any key it does not read.
 The server has no MQTT transport and runs no broker. What sends the printers'
 state to a broker is a sink: a `resources.sink` row of type `mqtt` with the
 broker's `url`.
+
+## Keys that are ignored
+
+A key whose removal changed nothing the server does is not refused. The server
+starts, skips the key and logs a warning with the file and the line, so you can
+delete the line when it suits you.
+
+| the ignored key | why nothing replaces it |
+|---|---|
+| `core.frontend.skin` | the web app has one appearance and no key chooses it |
 
 ## Build tags a configuration implies
 

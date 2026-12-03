@@ -33,6 +33,8 @@ type ResourceContributes struct {
 	CameraSection []ResourceSection `json:"camera_section,omitempty" doc:"A section under each camera in a printer's Cameras tab. A module draws nothing for a camera it does not know."`
 	// CameraView is the camera-view slot.
 	CameraView []ResourceSection `json:"camera_view,omitempty" doc:"The live view of a camera of a type the module offers, drawn over its picture while a person plays it."`
+	// CameraOverlay is the camera-overlay slot.
+	CameraOverlay []ResourceSection `json:"camera_overlay,omitempty" doc:"The controls of a camera of a type the module offers, drawn over its picture wherever the picture is drawn."`
 	// DeviceFileAction is the device-file-action slot.
 	DeviceFileAction []ResourceAction `json:"device_file_action,omitempty" doc:"An item in the action menu of each file on a printer's Files tab. A folder has none."`
 	// DeviceUploadAction is the device-upload-action slot.
@@ -41,4 +43,8 @@ type ResourceContributes struct {
 	DeviceHeader []ResourceSection `json:"device_header,omitempty" doc:"A place under a printer's header and telemetry, above its tabs, with no frame or heading of the host's."`
 	// DeviceRow is the device-row slot.
 	DeviceRow []ResourceSection `json:"device_row,omitempty" doc:"A small control at the end of each printer in every view of the listing, with no frame of the host's."`
+	// JobColumn is the job-column slot.
+	JobColumn []ResourceSection `json:"job_column,omitempty" doc:"A column of the module's own in the Jobs listing, after the core's. The title is its heading."`
+	// JobSection is the job-section slot.
+	JobSection []ResourceSection `json:"job_section,omitempty" doc:"A section on a print's page, under the core's details."`
 }

@@ -1,9 +1,10 @@
 // This server's own storages and their files, for the print sheet.
 import { type DataFault, faultOf } from './fault';
 import {
-  BODY_TOO_LARGE,
   contentUrlOf,
   createStorageFolder,
+  DELETE_BATCH,
+  deleteStorageEntries,
   deleteStorageEntry,
   moveStorageEntry,
   type PrintDetails,
@@ -15,7 +16,7 @@ import {
   type StorageClient,
   type StorageEntry,
   thumbnailUrlOf,
-  UPLOAD_LIMIT_BYTES,
+  UPLOAD_TOO_LARGE,
   uploadObject,
   uploadTemporaryObject,
 } from './services/storage';
@@ -53,6 +54,16 @@ export interface MoveResult {
 }
 
 /**
+ * How a delete of several entries ended. Every entry went, or the server
+ * refused some of them, or a reset stopped it before every batch was sent.
+ * The first refusal is the fault.
+ */
+export type RemoveOutcome =
+  | { readonly kind: 'removed' }
+  | { readonly kind: 'refused'; readonly fault: DataFault }
+  | { readonly kind: 'stopped' };
+
+/**
  * What one file turned out to be, once a screen asked about it.
  *
  * `details` is what the slicer said, absent for a file that said nothing.
@@ -74,6 +85,7 @@ export interface FileDescription {
  */
 export class Storage {
   readonly #client: StorageClient;
+  readonly #uploadLimit: () => number | undefined;
 
   #storages = $state.raw<readonly ServerStorage[]>([]);
   #entries = $state.raw<readonly StorageEntry[]>([]);
@@ -104,8 +116,17 @@ export class Storage {
   // Counts the resets. A request that started before a reset records nothing.
   #resets = 0;
 
-  constructor(client: StorageClient) {
+  /**
+   * `uploadLimit` answers the longest file the server takes, which the app
+   * reads from its settings. Undefined, before they are read, checks nothing
+   * here and lets the server decide.
+   */
+  constructor(
+    client: StorageClient,
+    uploadLimit: () => number | undefined = () => undefined,
+  ) {
     this.#client = client;
+    this.#uploadLimit = uploadLimit;
   }
 
   /** Read-only by design: the collection is the server's (svelte-5.md). */
@@ -374,8 +395,9 @@ export class Storage {
     path: string,
     body: Blob,
   ): Promise<SavedObject | undefined> {
-    if (body.size > UPLOAD_LIMIT_BYTES) {
-      const fault = this.#tooLarge();
+    const limit = this.#uploadLimit();
+    if (limit !== undefined && body.size > limit) {
+      const fault = this.#tooLarge(limit);
       this.#track({
         storage,
         path,
@@ -466,7 +488,10 @@ export class Storage {
     onProgress?: (sent: number, total: number) => void,
     signal?: AbortSignal,
   ): Promise<TemporaryUpload> {
-    if (body.size > UPLOAD_LIMIT_BYTES) return { fault: this.#tooLarge() };
+    const limit = this.#uploadLimit();
+    if (limit !== undefined && body.size > limit) {
+      return { fault: this.#tooLarge(limit) };
+    }
 
     try {
       return {
@@ -495,6 +520,43 @@ export class Storage {
     } catch (thrown) {
       if (resets === this.#resets) this.#error = faultOf(thrown);
     }
+  }
+
+  /**
+   * Removes entries inside one storage in batches the endpoint accepts, and
+   * then lists the directory once. The batches go one after another, so a
+   * reset stops the ones not yet sent.
+   *
+   * Every batch is sent even after a refusal, and the first refusal stays in
+   * `error`. The endpoint names no entry it kept, so a caller reads the new
+   * listing to learn what stayed.
+   */
+  async removeAll(
+    storage: string,
+    paths: readonly string[],
+  ): Promise<RemoveOutcome> {
+    const resets = this.#resets;
+    let fault: DataFault | undefined;
+    for (let at = 0; at < paths.length; at += DELETE_BATCH) {
+      if (resets !== this.#resets) return { kind: 'stopped' };
+      try {
+        await deleteStorageEntries(
+          this.#client,
+          storage,
+          paths.slice(at, at + DELETE_BATCH),
+        );
+      } catch (thrown) {
+        fault ??= faultOf(thrown);
+      }
+    }
+
+    if (resets !== this.#resets) return { kind: 'stopped' };
+    this.#error = fault;
+    if (storage === this.#storage) await this.open(storage, this.#directory);
+
+    return fault === undefined
+      ? { kind: 'removed' }
+      : { kind: 'refused', fault };
   }
 
   /** Creates a folder, then lists the directory again. */
@@ -599,12 +661,12 @@ export class Storage {
   // request is not made. The code is the core's own, so a screen draws the
   // same sentence it draws for a file the server refused, and `limit_bytes`
   // is the parameter that sentence names.
-  #tooLarge(): DataFault {
+  #tooLarge(limit: number): DataFault {
     return {
-      code: BODY_TOO_LARGE,
+      code: UPLOAD_TOO_LARGE,
       traceId: undefined,
       status: undefined,
-      params: { limit_bytes: UPLOAD_LIMIT_BYTES },
+      params: { limit_bytes: limit },
       message: undefined,
     };
   }
@@ -680,6 +742,11 @@ export class Storage {
   }
 }
 
-/** One store per sheet, built where the application builds its `PrusaConnect`. */
-export const createStorage = (client: StorageClient): Storage =>
-  new Storage(client);
+/**
+ * One store per sheet, built where the application builds its `PrusaConnect`.
+ * `uploadLimit` is the server's `max_upload_bytes`, as `Storage` takes it.
+ */
+export const createStorage = (
+  client: StorageClient,
+  uploadLimit?: () => number | undefined,
+): Storage => new Storage(client, uploadLimit);

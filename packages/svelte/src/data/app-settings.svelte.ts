@@ -9,6 +9,13 @@ import {
 } from './services/app-settings';
 
 /**
+ * How long the read may take in all. The first screen waits for it, and the
+ * client's own bound is thirty seconds an attempt with two retries, so a
+ * hung read would leave the page blank for over a minute.
+ */
+export const READ_TIMEOUT_MS = 5000;
+
+/**
  * What the page draws while the read is in flight, and after a read that
  * failed. They are the three values `internal/app/config/ui.go` defaults to,
  * so a server that cannot answer and a server nobody configured look alike.
@@ -98,6 +105,14 @@ export class AppSettings {
    */
   get printerAdmission(): 'approval' | 'automatic' | undefined {
     return this.#settings?.printer_admission;
+  }
+
+  /**
+   * The longest file, in bytes, the server's storages take in one upload.
+   * Undefined until the read lands.
+   */
+  get maxUploadBytes(): number | undefined {
+    return this.#settings?.max_upload_bytes;
   }
 
   /**
@@ -215,7 +230,10 @@ export class AppSettings {
 
   async #read(): Promise<void> {
     try {
-      this.#settings = await readAppSettings(this.#client);
+      this.#settings = await readAppSettings(
+        this.#client,
+        AbortSignal.timeout(READ_TIMEOUT_MS),
+      );
       this.#error = undefined;
     } catch (thrown) {
       // A server that cannot answer this still serves a page, so the three

@@ -104,12 +104,62 @@
       : t('app.settings.extensions.version.installed', { version });
   });
 
-  const panes = $derived(
+  // The panes the registry knows once the app has read the manifests, and
+  // until then the ones the instance's own manifest declares, so the page
+  // opens on the module's first pane rather than moving to it a moment later.
+  // Once the manifests are read the registry alone decides: it leaves out a
+  // module it refused and a pane the module hides, which would draw nothing.
+  const declaredPanes = $derived(
     (slots ? moduleTabs(slots.registry, 'settings') : []).filter((pane) =>
       pane.id.startsWith(`${namespace}.`),
     ),
   );
+  const manifestPanes = $derived.by(() => {
+    if (slots?.loader?.discovered === true) return [];
+    if (slots?.registry.refused(namespace) === true) return [];
+    const instance = row?.instance;
+    if (instance === undefined) return [];
+    const hidden = hiddenEntries(instance);
+
+    return (instance.ui?.contributes.settings ?? [])
+      .filter((pane) => !hidden.includes(`settings/${pane.id}`))
+      .map((pane) => ({
+        id: `${namespace}.${pane.id}`,
+        label: pane.title,
+        isolated: false,
+      }));
+  });
+  const panes = $derived(
+    declaredPanes.length > 0 ? declaredPanes : manifestPanes,
+  );
   const options = $derived(row?.instance?.module?.options ?? []);
+  // What the module's bundle added to its settings. Each placeholder is read
+  // once when the page opens, or when the bundle describes the setting again.
+  const settingHints = $derived(slots?.registry.settingHints(namespace) ?? {});
+  const placeholders = $state<Record<string, string>>({});
+  $effect(() => {
+    let current = true;
+    for (const [key, hint] of Object.entries(settingHints)) {
+      hint
+        .placeholder?.()
+        .then((value) => {
+          if (current && value !== undefined) placeholders[key] = value;
+        })
+        .catch(() => undefined);
+    }
+
+    return () => {
+      current = false;
+    };
+  });
+  const fieldHints = $derived(
+    Object.fromEntries(
+      Object.entries(settingHints).map(([key, hint]) => [
+        key,
+        { title: hint.title, placeholder: placeholders[key] },
+      ]),
+    ),
+  );
   const askedPorts = $derived(row?.instance?.module?.asked?.listen ?? []);
   // The routes whose body is written to the module's folder, with the limit
   // the operator approved (ADR-20261120-xys rule 5).
@@ -120,6 +170,9 @@
   const contributions = $derived(contributionsOf(row?.instance));
   // Only a service module has a memory budget.
   const memory = $derived(row?.instance?.status.memory);
+  // The settings the module declares come first, then the module's own panes,
+  // such as how to set it up, and the page opens on the first of them. The
+  // server's other tabs about the module follow.
   const tabs = $derived([
     ...(options.length > 0
       ? [
@@ -130,6 +183,7 @@
           },
         ]
       : []),
+    ...panes.map((pane) => ({ ...pane, panel: panePanel })),
     ...(askedPorts.length > 0
       ? [
           {
@@ -162,7 +216,6 @@
             panel: logPanel,
           },
         ]),
-    ...panes.map((pane) => ({ ...pane, panel: panePanel })),
     ...(contributions.length > 0
       ? [
           {
@@ -243,11 +296,14 @@
     }
     return undefined;
   });
+  // Installing and updating take an organization administrator.
+  const installLocked = $derived(catalogue.mayAdministerOrg === false);
   // Saving a port installs the same release again, which the server refuses
   // while modules are off (ADR-20261019-h76 rules 5 and 15) and which needs the offer
   // this page reads for the module.
   const portsLocked = $derived.by(() => {
     if (lockedReason !== undefined) return lockedReason;
+    if (installLocked) return t('app.settings.extensions.ports.admin');
     if (!catalogue.modulesOn) {
       return t(
         catalogue.safeMode
@@ -326,6 +382,13 @@
         >{row.pageUrl}</a
       >{/if}
     <ExtensionSwitch {row} {catalogue} {ask} />
+    <!-- Beside the switch rather than between the header's buttons, where a
+         sentence would split the row. -->
+    {#if row.state === 'update' && allowed && installLocked}
+      <p class="text-sm text-muted-foreground" data-part="update-locked">
+        {t('app.settings.extensions.installLocked')}
+      </p>
+    {/if}
   {/if}
   {#if writeFor === 'switch' && catalogue.writeConflict}
     <Alert variant="warning" data-part="switch-fault">
@@ -370,7 +433,7 @@
     {#if row.state === 'update'}
       <Button
         size="sm"
-        disabled={blocked}
+        disabled={blocked || installLocked}
         onclick={() => {
           ask(row, 'update');
         }}
@@ -596,6 +659,7 @@
     {@const instance = row.instance}
     <ModuleSettingsForm
       options={row.instance.module?.options ?? []}
+      hints={fieldHints}
       config={row.instance.config}
       locked={lockedReason}
       saving={catalogue.writing !== undefined}

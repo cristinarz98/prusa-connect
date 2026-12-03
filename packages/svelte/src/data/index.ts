@@ -139,6 +139,7 @@ export {
   PORTAL_UNAVAILABLE_FAULT,
   REVOCATION_INCOMPLETE_FAULT,
   PortalPairing,
+  servedByPortal,
   VERIFY_MS,
   type PortalPairingAction,
   type PortalPairingOptions,
@@ -368,6 +369,7 @@ export {
   type StoredFile,
   thumbnailUrlOf,
   UPLOAD_LIMIT_BYTES,
+  UPLOAD_TOO_LARGE,
 } from './services/storage';
 export {
   type TelemetryClient,
@@ -419,6 +421,7 @@ export {
   createStorage,
   type FileDescription,
   type MoveResult,
+  type RemoveOutcome,
   Storage,
   type StorageMove,
   type TemporaryUpload,

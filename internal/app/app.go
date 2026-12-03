@@ -145,6 +145,11 @@ func Run(ctx context.Context, opts Options) error {
 	metrics.attach(logger)
 	metrics.stamp(opts.version())
 
+	for _, key := range core.Ignored {
+		logger.WarnContext(ctx, "the configuration sets a key this build ignores",
+			"file", key.File, "line", key.Line, "key", key.Key, "advice", key.Advice)
+	}
+
 	// After applyTo, because the marker sits beside the overlay it resolves.
 	opts.safe = takeSafeMode(ctx, logger, core.Overlay, opts.SafeMode, time.Now())
 	core = opts.safe.hold(core)
@@ -155,9 +160,7 @@ func Run(ctx context.Context, opts Options) error {
 
 	started := time.Now()
 
-	logger.InfoContext(ctx, "starting",
-		"version", opts.version(),
-		"config", opts.ConfigPath, "overlay", core.Overlay)
+	logStarting(ctx, logger, opts.version(), opts.ConfigPath, core.Overlay)
 	warnMissingConfiguration(ctx, logger, opts.ConfigPath)
 
 	err = serve(ctx, core, opts, logger, metrics, ring, crashes, started)
@@ -279,6 +282,7 @@ func serveOver(
 		Paths:    resource.Paths{File: opts.ConfigPath, Overlay: core.Overlay},
 		Plane:    supervision.host,
 		Graph:    graph,
+		Org:      bootstrapOrg,
 		Declared: declaredSettings{types: supervision.types},
 		Logger:   logger,
 
@@ -460,6 +464,7 @@ func serveOver(
 		types: declaredSettings{types: supervision.types}, org: bootstrapOrg, log: logger,
 	}
 	fleet.dropCameras = cameraBook.withdraw
+	fleet.cameras = cameraPlane.Cameras
 
 	// The graph a module asks about somebody it has served. It is the same
 	// store every other permission check reaches.
@@ -528,7 +533,9 @@ func serveOver(
 	// the device plane does, because the defer above was registered first: a
 	// loop still running while fleet.Close tears sessions down would dial a
 	// printer into a plane that is shutting.
-	dials := startDialling(ctx, logger, built.dialled)
+	drivers := moduleDrivers{store: store, host: supervision.host, plane: fleet, log: logger}
+	supervision.host.HoldDrivers(fleet.printingOn)
+	dials := startDialling(ctx, logger, built.dialled, drivers.lookup)
 	defer dials.stop()
 
 	// The store hands it the list as it stands and again whenever a write moves
@@ -655,7 +662,7 @@ func serveOver(
 		Version:     opts.version(),
 		InstanceID:  host.instance,
 		Logger:      logger,
-		Principals:  who.principals,
+		Principals:  who.servedPrincipals(origins),
 		Sessions:    who.sessions,
 		Accounts:    who.accounts,
 		Profiles:    who.profiles,
@@ -703,6 +710,7 @@ func serveOver(
 		Origins:         origins,
 		RequestBudget:   core.API.RequestTimeout,
 		StreamBudget:    core.API.StreamTimeout,
+		MaxUploadBytes:  core.API.MaxUploadSize,
 		Mounts:          mounts,
 		App: withPrinterAdmission(
 			withSafeMode(appSettings(core.Frontend, core.Diagnostics, appState), opts.safe),
