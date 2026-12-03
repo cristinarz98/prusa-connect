@@ -7,13 +7,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestTheShippedConfigurationLeavesSignInAndHTTPSToTheWizard is CL-388. The
-// wizard cannot change a key the operator's file sets, even to an empty value
-// (ADR-20261015-ejz), and a release hands config/config.yaml to a first run
-// unchanged. With the sign-in keys written out as "" a new install could not
-// choose a sign-in provider, and with the certificate keys written out it
-// could not turn HTTPS on. The shipped file shows those defaults in comments
-// instead.
+// TestTheShippedConfigurationLeavesSignInAndHTTPSToTheWizard holds the shipped
+// file to one rule. The wizard cannot change a key the operator's file sets,
+// even to an empty value (ADR-20261015-ejz), and a release hands
+// config/config.yaml to a first run unchanged. With the sign-in keys written
+// out as "" a new install could not choose a sign-in provider, and with the
+// certificate keys written out it could not turn HTTPS on. The shipped file
+// shows those defaults in comments instead.
 //
 // The file still sets other keys the wizard asks, on purpose or not, so this
 // test names only the keys the sign-in and encryption steps send.
