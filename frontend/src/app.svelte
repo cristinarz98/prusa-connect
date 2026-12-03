@@ -45,7 +45,9 @@
 
   import { client, onRefusal } from './lib/client';
   import { isolateModuleTabs } from './lib/isolation';
+  import AppWaiting from './lib/app-waiting.svelte';
   import { isEmbedded } from './lib/embed';
+  import { hostOf } from './lib/host';
   import EmbedFrame from './lib/embed-frame.svelte';
   import FirstRun from './lib/first-run.svelte';
   import { saveBlob } from './lib/download';
@@ -113,8 +115,10 @@
     router.replace(withoutSignInFailure(router.path, router.search));
   }
   const Screen = $derived(screenFor(router.pattern));
-  // A module page opened with `?embed=1` draws without the sidebar and the
-  // header (ADR-20261112-2eb rule 6).
+  // A module page or the app pairing page opened with `?embed=1` draws
+  // without the sidebar and the header (ADR-20261112-2eb rule 6). PrusaSlicer
+  // shows the pairing page in its own window, and the person must not leave
+  // the approval through the navigation.
   const embedded = $derived(isEmbedded(router.pattern, router.search));
   // The boundary around a screen that failed, kept so moving to another
   // address served by the same screen draws it again. A move to another
@@ -382,6 +386,9 @@
     get fractalStores() {
       return person.fractalStores;
     },
+    get fractalPrinters() {
+      return person.fractalPrinters;
+    },
     transfers: person.transfers,
     get printerStorages() {
       return person.printerStorages;
@@ -642,6 +649,8 @@
         await session.read();
       }}
     />
+  {:else if session.status === 'signed-out' && bridge !== undefined && hostOf(window)?.name === 'app'}
+    <EmbedFrame><AppWaiting stale={slicerStale} /></EmbedFrame>
   {:else if session.status === 'signed-out' && bridge !== undefined}
     <EmbedFrame><SlicerWaiting stale={slicerStale} /></EmbedFrame>
   {:else if session.status === 'signed-out'}
@@ -686,7 +695,10 @@
       principal={session.principal?.name ?? session.principal?.id}
       principalDetail={session.principal?.email}
       onSignOut={() => {
-        void session.signOut();
+        void session.signOut().then(() => {
+          const shownBy = hostOf(window);
+          if (shownBy?.name === 'app') shownBy.post({ action: 'LOGOUT' });
+        });
       }}
     >
       {#snippet banner()}

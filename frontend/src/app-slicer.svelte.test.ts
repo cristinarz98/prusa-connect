@@ -1,10 +1,11 @@
-// The app inside PrusaSlicer and a module page shown embedded
-// (ADR-20261112-2eb rules 4 and 6).
+// The app inside PrusaSlicer, and a module page or the app pairing page shown
+// embedded (ADR-20261112-2eb rules 4 and 6).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { page } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
 
 import fixtures from '../test/ux/fixtures/api.json';
+import type { HostWindow } from './lib/host';
 
 const bridge = vi.hoisted(() => ({
   installed: false,
@@ -59,6 +60,13 @@ const refused: Fixture = {
   body: '{"title":"Unauthorized","status":401}',
 };
 
+// The user menu is in the sidebar, which a phone-wide page folds away.
+const signOutOnThePage = async (): Promise<void> => {
+  await page.viewport(1280, 800);
+  await page.getByRole('button', { name: 'user:operator' }).click();
+  await page.getByRole('menuitem', { name: 'Sign out' }).click();
+};
+
 beforeEach(() => {
   bridge.installed = false;
   bridge.stale = false;
@@ -67,9 +75,11 @@ beforeEach(() => {
   history.replaceState(null, '', '/');
 });
 
-afterEach(() => {
+afterEach(async () => {
   vi.unstubAllGlobals();
   history.replaceState(null, '', '/');
+  delete (window as HostWindow)._prusaSlicer;
+  await page.viewport(414, 896);
 });
 
 describe('the app inside PrusaSlicer', () => {
@@ -132,6 +142,87 @@ describe('the app inside PrusaSlicer', () => {
       .element(page.getByText('Waiting for PrusaSlicer'))
       .not.toBeInTheDocument();
   });
+
+  it('tells the slicer nothing when the person signs out on the page', async () => {
+    const host: HostWindow = window;
+    const sent: unknown[] = [];
+    host._prusaSlicer = { postMessage: (message) => sent.push(message) };
+    bridge.installed = true;
+    serve();
+    const { default: App } = await import('./app.svelte');
+
+    await render(App);
+    await signOutOnThePage();
+
+    await expect
+      .element(
+        page.getByRole('heading', {
+          level: 1,
+          name: 'Waiting for PrusaSlicer',
+        }),
+      )
+      .toBeVisible();
+    expect(sent).toEqual([]);
+  });
+});
+
+describe('the app inside an app that is not PrusaSlicer', () => {
+  const host: HostWindow = window;
+
+  beforeEach(() => {
+    host._prusaApp = { postMessage: () => undefined };
+  });
+
+  afterEach(() => {
+    delete host._prusaApp;
+  });
+
+  it('waits for the app, and then says to sign in again from it', async () => {
+    bridge.installed = true;
+    serve({ 'GET /api/v1/principal': refused });
+    const { default: App } = await import('./app.svelte');
+
+    await render(App);
+
+    await expect
+      .element(
+        page.getByRole('heading', { level: 1, name: 'Waiting for the app' }),
+      )
+      .toBeVisible();
+    await expect
+      .element(page.getByLabelText('Username'))
+      .not.toBeInTheDocument();
+
+    bridge.stale = true;
+    for (const listener of bridge.listeners) listener();
+
+    await expect
+      .element(
+        page.getByRole('heading', {
+          level: 1,
+          name: 'Sign in again from the app',
+        }),
+      )
+      .toBeVisible();
+  });
+
+  it('tells the app that the person signed out on the page', async () => {
+    const sent: string[] = [];
+    host._prusaApp = { postMessage: (message) => sent.push(message) };
+    bridge.installed = true;
+    serve();
+    const { default: App } = await import('./app.svelte');
+
+    await render(App);
+    await signOutOnThePage();
+
+    await expect
+      .element(
+        page.getByRole('heading', { level: 1, name: 'Waiting for the app' }),
+      )
+      .toBeVisible();
+    expect(sent).toEqual(['{"action":"LOGOUT"}']);
+  });
 });
 
 describe('a module page shown embedded', () => {
@@ -175,6 +266,24 @@ describe('a module page shown embedded', () => {
     await expect.element(page.getByLabelText('Username')).toBeVisible();
     await expect
       .element(page.getByTestId('counting-screen'))
+      .not.toBeInTheDocument();
+  });
+});
+
+describe('the app pairing page shown embedded', () => {
+  it('draws without the sidebar and the header', async () => {
+    serve();
+    history.replaceState(null, '', '/pair?code=ABCD-EFGH&embed=1');
+    const { default: App } = await import('./app.svelte');
+
+    await render(App);
+
+    await expect
+      .element(page.getByTestId('counting-screen'))
+      .toBeInTheDocument();
+    expect(document.querySelector('[data-part="embed-frame"]')).not.toBeNull();
+    await expect
+      .element(page.getByRole('navigation').first())
       .not.toBeInTheDocument();
   });
 });

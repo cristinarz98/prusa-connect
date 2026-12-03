@@ -48,6 +48,7 @@
     wireStateOf,
   } from './presentation';
   import PrintControls from './print-controls.svelte';
+  import PrintObjects from './print-objects.svelte';
   import PrinterDialog from './printer-dialog.svelte';
   import type { PrinterStatusPanelProps } from './types';
 
@@ -59,6 +60,7 @@
     problemHref,
     now,
     camera,
+    cameraWorkspace,
     loading = false,
     transfers,
     uploads,
@@ -66,6 +68,7 @@
     history,
     recent,
     files,
+    outlines,
     historyHref,
     thumbnailFor,
     onUpload,
@@ -77,6 +80,12 @@
 
   /** The one label treatment every block on this panel names its parts with. */
   const BLOCK_LABEL = 'text-xs font-medium text-muted-foreground';
+
+  /**
+   * The camera's label shares its row with a small button, so the label of the
+   * column beside it takes the same height to sit on the same line.
+   */
+  const LABEL_ROW = 'flex min-h-control-height items-center';
 
   const MS_PER_SECOND = 1000;
 
@@ -381,7 +390,9 @@
     ]}
   >
     {#if job.name !== undefined || jobFallback !== undefined}
-      <span class={BLOCK_LABEL}>{t('printerDetailStatus.currentPrint')}</span>
+      <span class={[BLOCK_LABEL, showsCamera && LABEL_ROW]}>
+        {t('printerDetailStatus.currentPrint')}
+      </span>
     {/if}
     <div class="flex flex-col gap-3">
       <div class="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
@@ -406,7 +417,9 @@
   >
     <div class="flex min-w-0 flex-1 flex-col gap-2">
       {#if finished}
-        <span class={BLOCK_LABEL}>{t('printerDetailStatus.currentPrint')}</span>
+        <span class={[BLOCK_LABEL, showsCamera && LABEL_ROW]}>
+          {t('printerDetailStatus.currentPrint')}
+        </span>
       {/if}
       {@render jobName()}
       {@render progressBar(finished)}
@@ -516,99 +529,106 @@
                   cameraAlone ? 'mx-auto w-full max-w-4xl' : SPLIT_LEADING,
                 ]}
               >
-                <div class="flex flex-wrap items-center justify-between gap-2">
-                  <span class={BLOCK_LABEL}>
-                    {t('printerDetailStatus.camera.label')}
+                {#if cameraWorkspace}
+                  <span class={[BLOCK_LABEL, LABEL_ROW]}>
+                    {camera.camera.name}
                   </span>
-                  {#if openable}
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      aria-label={t(
-                        streams
-                          ? 'printerDetailStatus.camera.expandStream'
-                          : 'printerDetailStatus.camera.expandSnapshot',
-                        { printer: device.name },
-                      )}
-                      onclick={expand}
-                    >
-                      <Maximize2Icon aria-hidden="true" />
-                      {t(
-                        streams
-                          ? 'printerDetailStatus.camera.openStream'
-                          : 'printerDetailStatus.camera.openSnapshot',
-                      )}
-                    </Button>
-                  {/if}
-                </div>
-                <CameraPicture
-                  {...camera}
-                  alt={t('printerDetailStatus.camera.alt')}
-                  bind:playing={
-                    () => playing,
-                    (on: boolean) => {
-                      playingName = on ? cameraName() : undefined;
-                    }
-                  }
-                  class="rounded-sm"
-                >
-                  {#if playing}
-                    <Badge
-                      variant="secondary"
-                      class="absolute start-2 top-2 gap-1.5 uppercase"
-                    >
-                      <span
-                        class="size-1.5 rounded-full bg-destructive"
-                        aria-hidden="true"
-                      ></span>
-                      {t('printerDetailStatus.camera.live')}
-                    </Badge>
-                  {/if}
-                </CameraPicture>
-                <Dialog
-                  bind:open={
-                    () =>
-                      expandedName !== undefined &&
-                      expandedName === cameraName(),
-                    (on: boolean) => {
-                      expandedName = on ? cameraName() : undefined;
-                    }
-                  }
-                >
-                  <DialogContent
-                    size="xl"
-                    bind:ref={expandedPanel}
-                    onOpenAutoFocus={(event: Event) => {
-                      // Default focus lands on Stop, whose tooltip would take
-                      // the first Escape.
-                      event.preventDefault();
-                      expandedPanel
-                        ?.querySelector<HTMLElement>(
-                          '[data-slot="dialog-close"]',
-                        )
-                        ?.focus();
-                    }}
-                  >
-                    <DialogTitle>
-                      {t('printerDetailStatus.camera.title', {
-                        printer: device.name,
-                      })}
-                    </DialogTitle>
-                    <CameraPicture
-                      {...camera}
-                      alt={t('printerDetailStatus.camera.alt')}
-                      bind:playing={
-                        () =>
-                          expandedPlayingName !== undefined &&
-                          expandedPlayingName === cameraName(),
-                        (on: boolean) => {
-                          expandedPlayingName = on ? cameraName() : undefined;
-                        }
+                  {@render cameraWorkspace(camera)}
+                {:else}
+                  <div class={['flex-wrap justify-between gap-2', LABEL_ROW]}>
+                    <span class={BLOCK_LABEL}>
+                      {camera.camera.name}
+                    </span>
+                    {#if openable}
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        aria-label={t(
+                          streams
+                            ? 'printerDetailStatus.camera.expandStream'
+                            : 'printerDetailStatus.camera.expandSnapshot',
+                          { printer: device.name },
+                        )}
+                        onclick={expand}
+                      >
+                        <Maximize2Icon aria-hidden="true" />
+                        {t(
+                          streams
+                            ? 'printerDetailStatus.camera.openStream'
+                            : 'printerDetailStatus.camera.openSnapshot',
+                        )}
+                      </Button>
+                    {/if}
+                  </div>
+                  <CameraPicture
+                    {...camera}
+                    alt={t('printerDetailStatus.camera.alt')}
+                    bind:playing={
+                      () => playing,
+                      (on: boolean) => {
+                        playingName = on ? cameraName() : undefined;
                       }
-                      class="rounded-sm"
-                    />
-                  </DialogContent>
-                </Dialog>
+                    }
+                    class="rounded-sm"
+                  >
+                    {#if playing}
+                      <Badge
+                        variant="secondary"
+                        class="absolute start-2 top-2 gap-1.5 uppercase"
+                      >
+                        <span
+                          class="size-1.5 rounded-full bg-destructive"
+                          aria-hidden="true"
+                        ></span>
+                        {t('printerDetailStatus.camera.live')}
+                      </Badge>
+                    {/if}
+                  </CameraPicture>
+                  <Dialog
+                    bind:open={
+                      () =>
+                        expandedName !== undefined &&
+                        expandedName === cameraName(),
+                      (on: boolean) => {
+                        expandedName = on ? cameraName() : undefined;
+                      }
+                    }
+                  >
+                    <DialogContent
+                      size="xl"
+                      bind:ref={expandedPanel}
+                      onOpenAutoFocus={(event: Event) => {
+                        // Default focus lands on Stop, whose tooltip would take
+                        // the first Escape.
+                        event.preventDefault();
+                        expandedPanel
+                          ?.querySelector<HTMLElement>(
+                            '[data-slot="dialog-close"]',
+                          )
+                          ?.focus();
+                      }}
+                    >
+                      <DialogTitle>
+                        {t('printerDetailStatus.camera.title', {
+                          printer: device.name,
+                        })}
+                      </DialogTitle>
+                      <CameraPicture
+                        {...camera}
+                        alt={t('printerDetailStatus.camera.alt')}
+                        bind:playing={
+                          () =>
+                            expandedPlayingName !== undefined &&
+                            expandedPlayingName === cameraName(),
+                          (on: boolean) => {
+                            expandedPlayingName = on ? cameraName() : undefined;
+                          }
+                        }
+                        class="rounded-sm"
+                      />
+                    </DialogContent>
+                  </Dialog>
+                {/if}
               </div>
             {/if}
             {#if cameraAlone}
@@ -616,18 +636,23 @@
             {:else if split}
               {@render currentPrint()}
             {:else}
-              <div
-                class={[
-                  'flex min-w-0 flex-1 flex-col justify-center',
-                  SPLIT_TRAILING,
-                ]}
-              >
+              <div class={['flex min-w-0 flex-1 flex-col', SPLIT_TRAILING]}>
                 {@render compactPrint()}
               </div>
             {/if}
           </div>
         {:else}
           {@render compactPrint()}
+        {/if}
+        {#if split}
+          <PrintObjects
+            {device}
+            {telemetry}
+            {commands}
+            wireState={wireStateOf(telemetry, device)}
+            path={job.path}
+            {outlines}
+          />
         {/if}
       </CardContent>
     </Card>
