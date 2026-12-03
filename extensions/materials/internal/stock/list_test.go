@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -449,6 +450,9 @@ func TestTheListFilters(t *testing.T) {
 				"q spaces":       {ListQuery{Q: "  "}, []string{"m-2", "m-4", theirs.UUID, mine.UUID, "m-1", "m-3"}},
 				// The eleventh word is past maxWords, so it is not matched.
 				"q eleventh word": {ListQuery{Q: "a l p h r u s m e t nowhere"}, []string{"m-1"}},
+				// One word said again and again is one word. Each copy would
+				// otherwise add a condition, past what SQLite allows.
+				"q repeated word": {ListQuery{Q: strings.Repeat("pla ", 2000)}, []string{"m-4", mine.UUID, "m-1"}},
 			} {
 				t.Run(name, func(t *testing.T) {
 					p := list(t, s, "alice", c.q)
